@@ -2,7 +2,6 @@ package internal
 
 import (
 	"bufio"
-	"compress/gzip"
 	"context"
 	crypto_rand "crypto/rand"
 	"errors"
@@ -21,6 +20,8 @@ import (
 	"syscall"
 	"time"
 	"unicode"
+
+	"github.com/klauspost/compress/gzip"
 )
 
 const alphanum string = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"

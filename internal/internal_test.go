@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/rand"
+	"fmt"
 	"io"
 	"log"
 	"os/exec"
@@ -186,6 +187,35 @@ func TestCompressWithGzip(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, testData, string(output))
+}
+
+func BenchmarkCompressWithGzip(b *testing.B) {
+	// Roughly 1 MB of line protocol with values that vary from line to line
+	var payload bytes.Buffer
+	for i := range 10000 {
+		fmt.Fprintf(&payload,
+			"modbus,host=gateway-%02d,name=device-%03d,slave_id=%d,type=holding_register "+
+				"voltage=%d.%03d,current=%d.%02d,temperature=%di %d\n",
+			i%16, i%250, i%8, 3200+i%97, (i*37)%1000, i%113, (i*13)%100, 20+i%15, 1700000000000000000+int64(i)*1000000,
+		)
+	}
+	data := payload.Bytes()
+
+	var compressed int64
+	b.SetBytes(int64(len(data)))
+	b.ReportAllocs()
+	for b.Loop() {
+		rc := CompressWithGzip(bytes.NewReader(data))
+		n, err := io.Copy(io.Discard, rc)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if err := rc.Close(); err != nil {
+			b.Fatal(err)
+		}
+		compressed = n
+	}
+	b.ReportMetric(float64(compressed)/float64(len(data)), "ratio")
 }
 
 type mockReader struct {
