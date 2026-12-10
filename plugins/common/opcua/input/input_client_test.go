@@ -773,6 +773,72 @@ func TestUpdateNodeValue(t *testing.T) {
 	}
 }
 
+func TestUpdateNodeValueKeepBadStatus(t *testing.T) {
+	conf := &opcua.OpcUAClientConfig{
+		Endpoint:       "opc.tcp://localhost:4930",
+		SecurityPolicy: "None",
+		SecurityMode:   "None",
+		AuthMethod:     "",
+		ConnectTimeout: config.Duration(2 * time.Second),
+		RequestTimeout: config.Duration(2 * time.Second),
+		Workarounds:    opcua.OpcUAWorkarounds{},
+	}
+	c, err := conf.CreateClient(testutil.Logger{})
+	require.NoError(t, err)
+
+	goodTime := time.Date(2022, 3, 17, 8, 33, 0, 0, time.UTC)
+	badTime := goodTime.Add(time.Second)
+
+	tests := []struct {
+		name          string
+		keepBadStatus bool
+		bad           *ua.DataValue
+		expectedValue any
+		expectedTime  time.Time
+	}{
+		{
+			name:          "bad reading is discarded by default",
+			bad:           &ua.DataValue{Value: ua.MustVariant(int32(7)), Status: ua.StatusBadNoCommunication, SourceTimestamp: badTime},
+			expectedValue: int32(42),
+			expectedTime:  goodTime,
+		},
+		{
+			name:          "bad reading with a value replaces the value",
+			keepBadStatus: true,
+			bad:           &ua.DataValue{Value: ua.MustVariant(int32(7)), Status: ua.StatusBadNoCommunication, SourceTimestamp: badTime},
+			expectedValue: int32(7),
+			expectedTime:  badTime,
+		},
+		{
+			name:          "bad reading without a value keeps the last value",
+			keepBadStatus: true,
+			bad:           &ua.DataValue{Status: ua.StatusBadNoCommunication, SourceTimestamp: badTime},
+			expectedValue: int32(42),
+			expectedTime:  badTime,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			o := OpcUAInputClient{
+				OpcUAClient:       c,
+				Config:            InputClientConfig{TimestampFormat: time.RFC3339Nano},
+				Log:               testutil.Logger{},
+				NodeMetricMapping: []NodeMetricMapping{{Tag: NodeSettings{FieldName: "f"}}},
+				LastReceivedData:  make([]NodeValue, 1),
+				KeepBadStatus:     tt.keepBadStatus,
+			}
+
+			o.UpdateNodeValue(0, &ua.DataValue{Value: ua.MustVariant(int32(42)), Status: ua.StatusOK, SourceTimestamp: goodTime})
+			require.Equal(t, int32(42), o.LastReceivedData[0].Value)
+
+			o.UpdateNodeValue(0, tt.bad)
+			require.Equal(t, ua.StatusBadNoCommunication, o.LastReceivedData[0].Quality)
+			require.Equal(t, tt.expectedValue, o.LastReceivedData[0].Value)
+			require.Equal(t, tt.expectedTime, o.LastReceivedData[0].SourceTime)
+		})
+	}
+}
+
 func TestMetricForNode(t *testing.T) {
 	conf := &opcua.OpcUAClientConfig{
 		Endpoint:       "opc.tcp://localhost:4930",

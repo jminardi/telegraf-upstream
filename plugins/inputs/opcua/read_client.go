@@ -25,6 +25,7 @@ type readClientConfig struct {
 	ReconnectErrorThreshold *uint64               `toml:"reconnect_error_threshold"`
 	ReadRetryTimeout        config.Duration       `toml:"read_retry_timeout"`
 	ReadRetries             uint64                `toml:"read_retry_count"`
+	IncludeBadStatus        bool                  `toml:"include_bad_status"`
 	ReadClientWorkarounds   readClientWorkarounds `toml:"request_workarounds"`
 	input.InputClientConfig
 }
@@ -58,6 +59,7 @@ func (rc *readClientConfig) createReadClient(log telegraf.Logger) (*readClient, 
 	// gopcua's auto-reconnect only races with our own connect cycle and floods
 	// the server with sessions during outages. Let Telegraf own reconnection.
 	inputClient.DisableAutoReconnect = true
+	inputClient.KeepBadStatus = rc.IncludeBadStatus
 
 	tags := map[string]string{
 		"endpoint": inputClient.Config.OpcUAClientConfig.Endpoint,
@@ -221,11 +223,20 @@ func (o *readClient) currentValues() ([]telegraf.Metric, error) {
 	o.Log.Tracef("OPC UA read of %d nodes took %s", len(o.NodeIDs), time.Since(readStart))
 
 	metricStart := time.Now()
+	metrics, skipped := o.metricsForLastRead()
+	o.Log.Tracef("Metric construction took %s (%d metrics, %d skipped due to bad quality)",
+		time.Since(metricStart), len(metrics), skipped)
+
+	return metrics, nil
+}
+
+// metricsForLastRead parses the data of the last read into metrics. It returns
+// the metrics and the number of nodes skipped due to bad quality.
+func (o *readClient) metricsForLastRead() ([]telegraf.Metric, int) {
 	metrics := make([]telegraf.Metric, 0, len(o.NodeMetricMapping))
 	var skipped int
-	// Parse the resulting data into metrics
 	for i := range o.NodeIDs {
-		if !o.StatusCodeOK(o.LastReceivedData[i].Quality) {
+		if !o.KeepBadStatus && !o.StatusCodeOK(o.LastReceivedData[i].Quality) {
 			o.Log.Tracef("Skipping node %s: bad quality %v", o.NodeIDs[i], o.LastReceivedData[i].Quality)
 			skipped++
 			continue
@@ -233,10 +244,8 @@ func (o *readClient) currentValues() ([]telegraf.Metric, error) {
 
 		metrics = append(metrics, o.MetricForNode(i))
 	}
-	o.Log.Tracef("Metric construction took %s (%d metrics, %d skipped due to bad quality)",
-		time.Since(metricStart), len(metrics), skipped)
 
-	return metrics, nil
+	return metrics, skipped
 }
 
 func (o *readClient) read() error {

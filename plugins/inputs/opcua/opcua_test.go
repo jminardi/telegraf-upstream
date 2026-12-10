@@ -295,6 +295,104 @@ func TestReadClientBatchedRequests(t *testing.T) {
 	}
 }
 
+func TestReadClientIncludeBadStatus(t *testing.T) {
+	// Bind a free port up front; close the listener so the server can
+	// claim it.
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	port := l.Addr().(*net.TCPAddr).Port
+	require.NoError(t, l.Close())
+
+	srv := server.New(
+		server.EnableSecurity("None", ua.MessageSecurityModeNone),
+		server.EnableAuthMode(ua.UserTokenTypeAnonymous),
+		server.EndPoint("127.0.0.1", port),
+	)
+	ns := server.NewNodeNameSpace(srv, "telegraf-test")
+	srv.AddNamespace(ns)
+	ns.AddNode(server.NewVariableNode(ua.NewStringNodeID(ns.ID(), "present"), "present", int32(42)))
+
+	require.NoError(t, srv.Start(t.Context()))
+	defer srv.Close()
+	require.Eventually(t, func() bool {
+		c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 100*time.Millisecond)
+		if err != nil {
+			return false
+		}
+		_ = c.Close()
+		return true
+	}, 5*time.Second, 50*time.Millisecond)
+
+	// The server has no node named "missing" and answers the read of it with
+	// a bad status and no value.
+	rootNodes := make([]input.NodeSettings, 0, 2)
+	for _, name := range []string{"present", "missing"} {
+		rootNodes = append(rootNodes, input.NodeSettings{
+			FieldName:      name,
+			Namespace:      strconv.Itoa(int(ns.ID())),
+			IdentifierType: "s",
+			Identifier:     name,
+		})
+	}
+
+	tests := []struct {
+		name             string
+		includeBadStatus bool
+		expected         []string
+	}{
+		{
+			name:     "bad status is dropped by default",
+			expected: []string{"present"},
+		},
+		{
+			name:             "bad status is kept with the option",
+			includeBadStatus: true,
+			expected:         []string{"present", "missing"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			readConfig := readClientConfig{
+				Endpoint:              fmt.Sprintf("opc.tcp://127.0.0.1:%d", port),
+				SecurityPolicy:        "None",
+				SecurityMode:          "None",
+				AuthMethod:            "Anonymous",
+				ConnectTimeout:        config.Duration(10 * time.Second),
+				RequestTimeout:        config.Duration(1 * time.Second),
+				MetricName:            "testing",
+				RootNodes:             rootNodes,
+				IncludeBadStatus:      tt.includeBadStatus,
+				ReadClientWorkarounds: readClientWorkarounds{UseUnregisteredReads: true},
+			}
+			client, err := readConfig.createReadClient(testutil.Logger{})
+			require.NoError(t, err)
+			require.NoError(t, client.connect())
+			defer client.Disconnect(t.Context())
+
+			metrics, err := client.currentValues()
+			require.NoError(t, err)
+			require.Len(t, metrics, len(tt.expected))
+
+			present, found := metrics[0].GetField("present")
+			require.True(t, found)
+			require.EqualValues(t, 42, present)
+			quality, found := metrics[0].GetField("Quality")
+			require.True(t, found)
+			require.Equal(t, "The operation succeeded. StatusGood (0x0)", quality)
+
+			if !tt.includeBadStatus {
+				return
+			}
+
+			// The metric of the missing node carries the status and no value
+			require.False(t, metrics[1].HasField("missing"))
+			quality, found = metrics[1].GetField("Quality")
+			require.True(t, found)
+			require.Contains(t, quality, "StatusBadNodeIDUnknown")
+		})
+	}
+}
+
 func TestReadClientIntegrationAdditionalFields(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode")

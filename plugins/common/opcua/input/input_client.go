@@ -389,6 +389,10 @@ type OpcUAInputClient struct {
 	EventGroups            []EventGroupSettings
 	EventNodeMetricMapping []EventNodeMetricMapping
 
+	// KeepBadStatus makes UpdateNodeValue use the value and the timestamps of a
+	// reading whose status is not valid instead of discarding them.
+	KeepBadStatus bool
+
 	// Internal fields
 	userGroupCount int
 }
@@ -649,13 +653,16 @@ func (o *OpcUAInputClient) UpdateNodeValue(nodeIdx int, d *ua.DataValue) {
 	o.LastReceivedData[nodeIdx].Quality = d.Status
 	if !o.StatusCodeOK(d.Status) {
 		// Verify NodeIDs array has been built before trying to get item; otherwise show '?' for node id
+		nodeID := "?"
 		if len(o.NodeIDs) > nodeIdx {
-			o.Log.Errorf("status not OK for node %v (%v): %v", o.NodeMetricMapping[nodeIdx].Tag.FieldName, o.NodeIDs[nodeIdx].String(), d.Status)
-		} else {
-			o.Log.Errorf("status not OK for node %v (%v): %v", o.NodeMetricMapping[nodeIdx].Tag.FieldName, '?', d.Status)
+			nodeID = o.NodeIDs[nodeIdx].String()
 		}
 
-		return
+		if !o.KeepBadStatus {
+			o.Log.Errorf("status not OK for node %v (%v): %v", o.NodeMetricMapping[nodeIdx].Tag.FieldName, nodeID, d.Status)
+			return
+		}
+		o.Log.Debugf("status not OK for node %v (%v): %v, keeping the reading", o.NodeMetricMapping[nodeIdx].Tag.FieldName, nodeID, d.Status)
 	}
 
 	o.LastReceivedData[nodeIdx].ServerTime = d.ServerTimestamp

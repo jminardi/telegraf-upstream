@@ -102,6 +102,14 @@ to use them.
   ##   DataType -- OPC-UA Data Type (string)
   # optional_fields = []
 
+  ## Keep readings whose status is not Good
+  ## By default a reading is dropped and no metric is produced for the node
+  ## when its status is neither Good nor one of the additional valid status
+  ## codes. With this option the metric is produced and reports the status in
+  ## the "Quality" field. If the server sends no value with the status, the
+  ## metric repeats the last value received for the node, if any.
+  # include_bad_status = false
+
   ## Node ID configuration
   ## name              - field name to use in the output
   ## id                - OPC UA node ID string (e.g., "ns=0;i=2262" or "nsu=http://...;s=Name")
