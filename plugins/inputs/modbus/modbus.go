@@ -53,6 +53,7 @@ type Modbus struct {
 	Workarounds            workarounds     `toml:"workarounds"`
 	ConfigurationType      string          `toml:"configuration_type"`
 	ExcludeRegisterTypeTag bool            `toml:"exclude_register_type_tag"`
+	TagQuality             bool            `toml:"tag_quality"`
 	Log                    telegraf.Logger `toml:"-"`
 
 	// configuration type specific settings
@@ -235,32 +236,44 @@ func (m *Modbus) Gather(acc telegraf.Accumulator) error {
 	ctx := context.Background()
 	if !m.isConnected {
 		if err := m.connect(ctx); err != nil {
+			m.addUnreadExcept(acc, nil, qualityNoCommunication)
 			return err
 		}
 	}
 
+	// Slaves already reported, as read or as unread, so that an early return
+	// can still report the rest as unread.
+	done := make(map[byte]bool, len(m.requests))
 	for slaveID, requests := range m.requests {
 		m.Log.Debugf("Reading slave %d for %s...", slaveID, m.Controller)
 		if err := m.readSlaveData(ctx, slaveID, requests); err != nil {
 			acc.AddError(fmt.Errorf("slave %d on controller %q: %w", slaveID, m.Controller, err))
+			m.addUnread(acc, slaveID, requests, qualityFor(err))
+			done[slaveID] = true
 			var mbErr *mb.Error
 			if !errors.As(err, &mbErr) || mbErr.ExceptionCode != mb.ExceptionCodeServerDeviceBusy {
 				m.Log.Debugf("Reconnecting to %s...", m.Controller)
 				if err := m.disconnect(); err != nil {
+					m.addUnreadExcept(acc, done, qualityNoCommunication)
 					return fmt.Errorf("disconnecting failed for controller %q: %w", m.Controller, err)
 				}
 				if err := m.connect(ctx); err != nil {
+					m.addUnreadExcept(acc, done, qualityNoCommunication)
 					return fmt.Errorf("slave %d on controller %q: connecting failed: %w", slaveID, m.Controller, err)
 				}
 			}
 			continue
 		}
+		done[slaveID] = true
 		timestamp := time.Now()
 
 		grouper := metric.NewSeriesGrouper()
 		tags := map[string]string{
 			"name":     m.Name,
 			"slave_id": strconv.Itoa(int(slaveID)),
+		}
+		if m.TagQuality {
+			tags[qualityTag] = qualityGood
 		}
 
 		if !m.ExcludeRegisterTypeTag {

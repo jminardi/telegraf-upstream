@@ -79,6 +79,14 @@ plugin ordering. See [CONFIGURATION.md][CONFIGURATION.md] for more details.
   ## see one metric per register type anymore!
   # exclude_register_type_tag = false
 
+  ## Add a "quality" tag to every field
+  ## A successful read is tagged "Good". When a slave cannot be read, its fields
+  ## are still sent, tagged "Bad_NoCommunication" if the device is unreachable
+  ## or "Bad_DeviceFailure" if it answers with a Modbus exception. Those fields
+  ## carry placeholder values that only convey each field's name and type.
+  ## Outputs that store values must drop everything not tagged "Good".
+  # tag_quality = false
+
   ## --- "register" configuration style ---
 
   ## Measurements
@@ -919,6 +927,24 @@ an issue or submit a pull-request.
 
 The plugin reads the configured registers and constructs metrics based on the
 specified configuration. There is no predefined metric format.
+
+### Read quality
+
+Setting `tag_quality = true` adds a `quality` tag to every field. A successful
+read is tagged `Good`. When a slave cannot be read, its fields are sent anyway.
+They are tagged `Bad_NoCommunication` when the device cannot be reached, or
+`Bad_DeviceFailure` when it answers with a Modbus exception. The tag values are
+the names of the OPC UA status codes with the same meaning.
+
+Each field of an unread slave carries a placeholder, which is the value its
+converter produces from all-zero registers. The name and output type of the
+field are therefore the same as for a successful read. A consumer can use this
+to report a device that stops answering as bad, where the plugin otherwise
+sends nothing and the last value appears current.
+
+The placeholders are not readings. An output that stores values must keep only
+fields tagged `Good`, and should drop the tag before storing so that a change
+of quality does not start a new series.
 
 ## Example Output
 
