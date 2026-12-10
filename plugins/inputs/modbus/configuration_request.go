@@ -41,6 +41,7 @@ type configurationPerRequest struct {
 
 	workarounds         workarounds
 	excludeRegisterType bool
+	tagInputTypes       bool
 	logger              telegraf.Logger
 }
 
@@ -322,6 +323,9 @@ func (c *configurationPerRequest) newFieldFromDefinition(def requestFieldDefinit
 		if err != nil {
 			return field{}, err
 		}
+		if c.tagInputTypes && !def.Omit {
+			f.tagInputType(untypedInputType)
+		}
 	}
 
 	// No more processing for un-typed (coil and discrete registers) or omitted fields
@@ -347,6 +351,10 @@ func (c *configurationPerRequest) newFieldFromDefinition(def requestFieldDefinit
 				def.OutputType = "STRING"
 			}
 		}
+	}
+
+	if c.tagInputTypes && def.Scale == 0.0 {
+		f.tagInputType(def.InputType)
 	}
 
 	// Setting default byte-order

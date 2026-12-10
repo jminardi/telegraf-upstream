@@ -53,6 +53,7 @@ type Modbus struct {
 	Workarounds            workarounds     `toml:"workarounds"`
 	ConfigurationType      string          `toml:"configuration_type"`
 	ExcludeRegisterTypeTag bool            `toml:"exclude_register_type_tag"`
+	TagInputType           bool            `toml:"tag_input_type"`
 	Log                    telegraf.Logger `toml:"-"`
 
 	// configuration type specific settings
@@ -156,16 +157,19 @@ func (m *Modbus) Init() error {
 	switch m.ConfigurationType {
 	case "", "register":
 		m.configurationOriginal.workarounds = m.Workarounds
+		m.configurationOriginal.tagInputTypes = m.TagInputType
 		m.configurationOriginal.logger = m.Log
 		cfg = &m.configurationOriginal
 	case "request":
 		m.configurationPerRequest.workarounds = m.Workarounds
 		m.configurationPerRequest.excludeRegisterType = m.ExcludeRegisterTypeTag
+		m.configurationPerRequest.tagInputTypes = m.TagInputType
 		m.configurationPerRequest.logger = m.Log
 		cfg = &m.configurationPerRequest
 	case "metric":
 		m.configurationPerMetric.workarounds = m.Workarounds
 		m.configurationPerMetric.excludeRegisterType = m.ExcludeRegisterTypeTag
+		m.configurationPerMetric.tagInputTypes = m.TagInputType
 		m.configurationPerMetric.logger = m.Log
 		cfg = &m.configurationPerMetric
 	default:

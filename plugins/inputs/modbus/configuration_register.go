@@ -27,6 +27,7 @@ type configurationOriginal struct {
 	HoldingRegisters []fieldDefinition `toml:"holding_registers"`
 	InputRegisters   []fieldDefinition `toml:"input_registers"`
 	workarounds      workarounds
+	tagInputTypes    bool
 	logger           telegraf.Logger
 }
 
@@ -166,7 +167,18 @@ func (c *configurationOriginal) newFieldFromDefinition(def fieldDefinition, type
 		if err != nil {
 			return field{}, err
 		}
+		if c.tagInputTypes {
+			f.tagInputType(untypedInputType)
+		}
 		return f, nil
+	}
+
+	// This configuration style requires a scale on every numeric register, so
+	// an unscaled register is written with a scale of 1.0. That scale leaves the
+	// value and its type untouched, so the register type is still accurate and
+	// is tagged; any other scale makes the value a different quantity.
+	if c.tagInputTypes && (def.Scale == 0.0 || def.Scale == 1.0) && def.DataType != "" {
+		f.tagInputType(def.DataType)
 	}
 
 	if def.DataType != "" {

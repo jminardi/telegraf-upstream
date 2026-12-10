@@ -1,6 +1,9 @@
 package modbus
 
-import "fmt"
+import (
+	"fmt"
+	"maps"
+)
 
 const (
 	maxQuantityDiscreteInput    = uint16(2000)
@@ -9,10 +12,34 @@ const (
 	maxQuantityHoldingRegisters = uint16(125)
 )
 
+// inputTypeTag names the tag written when the tag_input_type option is
+// enabled. Its value is the register type of the field, e.g. UINT16.
+const inputTypeTag = "modbus_input_type"
+
+// untypedInputType is the register type reported for coils and discrete
+// inputs. They carry a single bit, but are converted to UINT16 unless the
+// field asks for BOOL, which loses that fact.
+const untypedInputType = "BOOL"
+
 type configuration interface {
 	check() error
 	process() (map[byte]requestSet, error)
 	sampleConfigPart() string
+}
+
+// tagInputType records the register type of a field in a tag. The converters
+// widen every register to INT64, UINT64 or FLOAT64, so a consumer of the metric
+// cannot tell a 16-bit register from a 64-bit one without it.
+//
+// The tag is not set for scaled fields. Scaling takes the value out of the
+// register's range, so the register type no longer describes it.
+func (f *field) tagInputType(inputType string) {
+	// Copy the map instead of writing in place, because several configuration
+	// styles hand every field of a metric the same tag map.
+	tags := make(map[string]string, len(f.tags)+1)
+	maps.Copy(tags, f.tags)
+	tags[inputTypeTag] = inputType
+	f.tags = tags
 }
 
 func removeDuplicates(elements []uint16) []uint16 {

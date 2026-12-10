@@ -39,6 +39,7 @@ type configurationPerMetric struct {
 
 	workarounds         workarounds
 	excludeRegisterType bool
+	tagInputTypes       bool
 	logger              telegraf.Logger
 }
 
@@ -296,8 +297,15 @@ func (c *configurationPerMetric) newField(def metricFieldDefinition, mdef metric
 		if err != nil {
 			return field{}, err
 		}
+		if c.tagInputTypes {
+			f.tagInputType(untypedInputType)
+		}
 		// No more processing for un-typed (coil and discrete registers) fields
 		return f, nil
+	}
+
+	if c.tagInputTypes && def.Scale == 0.0 {
+		f.tagInputType(def.InputType)
 	}
 
 	// Automagically determine the output type...

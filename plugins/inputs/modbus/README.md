@@ -79,6 +79,16 @@ plugin ordering. See [CONFIGURATION.md][CONFIGURATION.md] for more details.
   ## see one metric per register type anymore!
   # exclude_register_type_tag = false
 
+  ## Tag each field with the type of the register it was read from
+  ## Values are converted to INT64, UINT64 or FLOAT64, so the width of the
+  ## register is otherwise lost. The tag keeps it for consumers that need the
+  ## original type, for example to store the value in a narrower type again.
+  ## Scaled fields are not tagged as their value leaves the register's range.
+  ## Please note, this will also influence the grouping of metrics as you will
+  ## now see one metric per register type per data type! Consider excluding the
+  ## tag on outputs that do not need it, with tagexclude.
+  # tag_input_type = false
+
   ## --- "register" configuration style ---
 
   ## Measurements
@@ -919,6 +929,29 @@ an issue or submit a pull-request.
 
 The plugin reads the configured registers and constructs metrics based on the
 specified configuration. There is no predefined metric format.
+
+### Register data types
+
+Register values are converted to one of `INT64`, `UINT64`, `FLOAT64` or
+`STRING`, as telegraf's metric model has no narrower type. The width of the
+register is therefore not recoverable from the value: a `UINT16` holding
+register and a `UINT64` one both arrive as a 64-bit unsigned integer.
+
+Setting `tag_input_type = true` adds a `modbus_input_type` tag to each field
+naming the register type it was read from. Processors and outputs can use the
+tag to restore the original type, for example to write a 16-bit register to a
+16-bit column or to publish it as a 16-bit value in another protocol. Coils and
+discrete inputs are tagged `BOOL`.
+
+Scaled fields are not tagged. Scaling takes the value out of the register's
+range, so the register type no longer describes it. The `register`
+configuration style requires a scale on every numeric register, so an unscaled
+register is written there with `scale = 1.0`. Such a field keeps its register
+value and type, and is tagged.
+
+Fields that differ in this tag are grouped into separate metrics, as they are
+for the register type tag. Outputs that do not need the tag should drop it with
+`tagexclude` to avoid changing the identity of their series.
 
 ## Example Output
 
