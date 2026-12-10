@@ -6,7 +6,6 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
-	"maps"
 	"net"
 	"net/url"
 	"path/filepath"
@@ -18,7 +17,6 @@ import (
 
 	"github.com/influxdata/telegraf"
 	"github.com/influxdata/telegraf/config"
-	"github.com/influxdata/telegraf/metric"
 	"github.com/influxdata/telegraf/plugins/inputs"
 )
 
@@ -66,6 +64,7 @@ type Modbus struct {
 	isConnected bool
 	// Request handling
 	requests map[byte]requestSet
+	series   seriesCache
 }
 
 type workarounds struct {
@@ -114,6 +113,9 @@ type field struct {
 	converter   fieldConverterFunc
 	value       any
 	tags        map[string]string
+	// series numbers the field for seriesCache. It is zero until the field is
+	// first collected.
+	series int
 }
 
 func (m *Modbus) SampleConfig() string {
@@ -257,7 +259,7 @@ func (m *Modbus) Gather(acc telegraf.Accumulator) error {
 		}
 		timestamp := time.Now()
 
-		grouper := metric.NewSeriesGrouper()
+		collector := m.series.collector(timestamp)
 		tags := map[string]string{
 			"name":     m.Name,
 			"slave_id": strconv.Itoa(int(slaveID)),
@@ -266,25 +268,25 @@ func (m *Modbus) Gather(acc telegraf.Accumulator) error {
 		if !m.ExcludeRegisterTypeTag {
 			tags["type"] = cCoils
 		}
-		collectFields(grouper, timestamp, tags, requests.coil)
+		collectFields(collector, tags, requests.coil)
 
 		if !m.ExcludeRegisterTypeTag {
 			tags["type"] = cDiscreteInputs
 		}
-		collectFields(grouper, timestamp, tags, requests.discrete)
+		collectFields(collector, tags, requests.discrete)
 
 		if !m.ExcludeRegisterTypeTag {
 			tags["type"] = cHoldingRegisters
 		}
-		collectFields(grouper, timestamp, tags, requests.holding)
+		collectFields(collector, tags, requests.holding)
 
 		if !m.ExcludeRegisterTypeTag {
 			tags["type"] = cInputRegisters
 		}
-		collectFields(grouper, timestamp, tags, requests.input)
+		collectFields(collector, tags, requests.input)
 
 		// Add the metrics grouped by series to the accumulator
-		for _, x := range grouper.Metrics() {
+		for _, x := range collector.metrics {
 			acc.AddMetric(x)
 		}
 	}
@@ -550,21 +552,12 @@ func (m *Modbus) gatherRequestsInput(ctx context.Context, requests []request) er
 	return nil
 }
 
-func collectFields(grouper *metric.SeriesGrouper, timestamp time.Time, tags map[string]string, requests []request) {
-	for _, request := range requests {
-		for _, field := range request.fields {
-			// Collect tags from global and per-request
-			ftags := make(map[string]string, len(tags)+len(field.tags))
-			maps.Copy(ftags, tags)
-			maps.Copy(ftags, field.tags)
-			// In case no measurement was specified we use "modbus" as default
-			measurement := "modbus"
-			if field.measurement != "" {
-				measurement = field.measurement
-			}
-
-			// Group the data by series
-			grouper.Add(measurement, ftags, timestamp, field.name, field.value)
+func collectFields(collector *seriesCollector, tags map[string]string, requests []request) {
+	table := collector.table(tags)
+	for i := range requests {
+		for j := range requests[i].fields {
+			f := &requests[i].fields[j]
+			collector.add(table, f, f.value)
 		}
 	}
 }
